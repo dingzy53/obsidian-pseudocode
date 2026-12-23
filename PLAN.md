@@ -1,6 +1,8 @@
 # PLAN: inline code read as an opening fence (plain-pseudocode)
 
-> Branch: `fix/inline-code-fences` (from `main`) · Date: 2026-12-23 · Status: Planned. Nothing is implemented or tested yet.
+> Branch: `fix/inline-code-fences` (from `main`) · Date: 2026-12-23 · Status: Implemented. All local checks and the full `test:e2e` pass (Linux).
+>
+> Not run on a real phone.
 >
 > The finished QA audit plan is preserved in git history.
 
@@ -21,7 +23,7 @@ Rendering is not affected: Obsidian itself finds the blocks it hands to the plug
 
 **Cause:** `FENCE` is `/^\s*(`{3,}|~{3,})(.*)$/`, which matches the inline-code line and opens a block. In CommonMark the info string of a backtick fence cannot contain a backtick, so this line is a paragraph with inline code, and Obsidian renders it that way. Tilde fences have no such rule. Native TikZ already handles this in `src/shared/scan.ts`.
 
-**What happens next:** the scanner is inside a block that does not exist. The real ` ```algo ` line has text after its backticks, so it cannot close that block. The closing fence of the `algo` block does. The scanner is then back in step, so only the first block after the line is lost.
+**What happens next:** the scanner is inside a block that does not exist. The real ` ```algo ` line has text after its backticks, so it cannot close that block. The closing fence of the `algo` block does. The scanner is then back in step, so only the first block after the line is lost. With four or more backticks on the inline-code line, a normal closing fence is too short to close it, so every later block is lost until a fence at least that long.
 
 **Effect:**
 
@@ -49,7 +51,7 @@ Keep `permissions: actions: write`; it already covers reading runs. Keep the tim
 
 **Not changed:** the `check` job in `e2e.yml` crashes with `KeyError: 'abandoned'` on such a run, inside the third-party `alls-green` action. The run is red either way, which is correct.
 
-**Verify:** after merging, start the check by hand (add `workflow_dispatch:` to its triggers) and read its log. The workflow only runs from `main`, so it cannot be fully checked on this branch. Apply the same file to all seven repos so they stay identical.
+**Verify:** after merging, start the check by hand (it now has a `workflow_dispatch` trigger) and read its log. The workflow only runs from `main`, so it cannot be fully checked on this branch. Apply the same file to all seven repos so they stay identical.
 
 ## Fix design
 
@@ -70,8 +72,8 @@ const FENCE = /^\s*(`{3,}(?!.*`)|~{3,})(.*)$/;
 
 ## Order of work
 
-1. `[ ]` Change `FENCE`, with tests.
-2. `[ ]` CI workflow.
+1. `[x]` Change `FENCE`, with tests.
+2. `[x]` CI workflow. Its decisions were tested against simulated runs; check its log after merging.
 
 ## Tests to add
 
@@ -80,8 +82,8 @@ const FENCE = /^\s*(`{3,}(?!.*`)|~{3,})(.*)$/;
 
 ## Verification
 
-- `npm run lint && npm test && npm run build` and `npm run check:mobile` (lint must report nothing)
-- `npm run test:e2e:fast` and `npm run test:e2e:mobile`
+- `[x]` `npm run lint && npm test && npm run build` and `npm run check:mobile` (lint must report nothing)
+- `[x]` `npm run test:e2e:fast` and `npm run test:e2e:mobile`
 
 ## Risks
 

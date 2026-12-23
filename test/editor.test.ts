@@ -383,6 +383,19 @@ test("a fence inside a longer fence does not start a block", () => {
   assert.equal(steps(press("~~~algo\nT\nI\nO\n```\nwhile x do|\n~~~").slice(2)), "```\nwhile x do\n    |");
 });
 
+test("Enter and snippets work in a block below a line of inline code", () => {
+  assert.equal(steps(press("```code```\n" + block("while x do|"))), "Output: A\nwhile x do\n    |");
+  const e = editor("```code```\n" + block("|"));
+  e.type("for ");
+  assert.equal(e.show(), "```code```\n" + block("for [i] from 1 to n:\n    "));
+});
+
+test("the text between a line of inline code and the next block is note text", () => {
+  const e = editor("```code```\n|\n\n" + block("x"));
+  e.type("algo ");
+  assert.equal(e.show(), "```code```\n```algo\n|\nInput: \nOutput: \n\n```\n\n" + block("x"));
+});
+
 test("a class block: algo + Tab starts the next algorithm, and Enter walks its header", () => {
   const e = editor("```algo\nQueue\nData: H\n---\nSiftUp(i)\nInput: i\nOutput: -\nx <- 1\n|\n```");
   e.type("algo");

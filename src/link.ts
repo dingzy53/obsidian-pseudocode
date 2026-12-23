@@ -2,7 +2,8 @@
 
 import { fieldOf, isSeparator } from "./parse.ts";
 
-const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
+// Backticks with another backtick after them on the line are inline code, not a fence. Tildes have no such rule.
+const FENCE = /^\s*(`{3,}(?!.*`)|~{3,})(.*)$/;
 
 export interface Fence {
   algo: boolean;

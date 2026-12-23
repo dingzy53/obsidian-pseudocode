@@ -18,6 +18,18 @@ test("fences: a longer fence wraps shorter ones, tildes are closed by tildes", (
   assert.deepEqual(findFences(lines("~~~algo\n```\nx\n~~~")), [{ algo: true, open: 0, close: 3 }]);
 });
 
+test("fences: a line of inline code opens nothing, whatever its length", () => {
+  const algo = "```algo\nT\n```";
+  for (const line of ["```code```", "  ````a``` b````", "``` a ` b"]) {
+    assert.deepEqual(findFences(lines(`${line}\n${algo}`)), [{ algo: true, open: 1, close: 3 }], line);
+  }
+  // Only a backtick fence has this rule: a tilde fence may have backticks after its marks.
+  assert.deepEqual(findFences(lines("~~~algo `x`\nT\n~~~")), [{ algo: true, open: 0, close: 2 }]);
+  // Inside a fence such a line is text.
+  assert.deepEqual(findFences(lines("````\n```code```\n````")), [{ algo: false, open: 0, close: 2 }]);
+  assert.deepEqual(findFences(lines("```\n```code```\n```")), [{ algo: false, open: 0, close: 2 }]);
+});
+
 test("ids come from the name before the argument list", () => {
   assert.equal(idFromTitle("SiftUp(i)"), "SiftUp");
   assert.equal(idFromTitle("Priority Queue"), "PriorityQueue");
@@ -38,6 +50,11 @@ test("a link to a block without an id adds one right after the fence", () => {
   // Any line of the block works, the fences included, and nothing outside it.
   for (const at of [1, 2, 5, 6]) assert.equal(blockLink(lines(note), at)?.id, "SiftUp");
   for (const at of [0, 7, 8]) assert.equal(blockLink(lines(note), at), null);
+});
+
+test("a block below a line of inline code can be linked", () => {
+  const link = blockLink(lines("```code```\n\n```algo\nSiftUp(i)\nI\nO\nx\n```"), 3);
+  assert.deepEqual(link, { id: "SiftUp", alias: "SiftUp", insert: { line: 7, text: "\n^SiftUp" } });
 });
 
 test("an id that is already there is reused", () => {
