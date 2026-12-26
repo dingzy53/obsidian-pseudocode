@@ -59,8 +59,19 @@ const within = (group: Range[], from: number, to: number) => group.some((r) => f
 function mapSession(session: Session, changes: ChangeDesc): Session {
   return {
     active: session.active,
-    stops: session.stops.map((group) =>
-      group.map((r) => ({ from: changes.mapPos(r.from, -1), to: changes.mapPos(r.to, 1) })),
+    stops: session.stops.map((group, index) =>
+      group.map((r) => {
+        // Only the active stop grows at its edges. Adjacent empty stops
+        // that share a position are ordered by their visit order.
+        const active = index === session.active;
+        const earlier = session.stops[session.active].some((a) =>
+          r.to === a.from && (r.from < a.from || index < session.active));
+        const side = earlier ? -1 : 1;
+        return {
+          from: changes.mapPos(r.from, active ? -1 : side),
+          to: changes.mapPos(r.to, active ? 1 : side),
+        };
+      }),
     ),
     to: changes.mapPos(session.to, 1),
     parent: session.parent && mapSession(session.parent, changes),
@@ -144,7 +155,7 @@ function findSnippet(view: EditorView, pos: number, snippets: Snippet[], autoOnl
 
 // Runs for every typed character: expand an auto snippet as soon as its trigger is complete.
 export function expandOnInput(view: EditorView, from: number, to: number, text: string, snippets: Snippet[]): boolean {
-  if (!snippets.length || view.composing || view.state.selection.ranges.length > 1) return false;
+  if (view.state.readOnly || !snippets.length || view.composing || view.state.selection.ranges.length > 1) return false;
   const { doc } = view.state;
   const line = doc.lineAt(from);
   const before = line.text.slice(0, from - line.from) + text;
@@ -162,7 +173,7 @@ export function expandOnInput(view: EditorView, from: number, to: number, text: 
 // Text from an input method arrives this way: it is composed first and never passes `expandOnInput`.
 export function expandAtCursor(view: EditorView, snippets: Snippet[]): boolean {
   const sel = view.state.selection;
-  if (!snippets.length || view.composing || sel.ranges.length > 1 || !sel.main.empty) return false;
+  if (view.state.readOnly || !snippets.length || view.composing || sel.ranges.length > 1 || !sel.main.empty) return false;
   const match = findSnippet(view, sel.main.head, snippets, true);
   if (match) expandSnippet(view, match, sel.main.head);
   return !!match;
@@ -178,6 +189,7 @@ function gotoStop(view: EditorView, session: Session, active: number): void {
 }
 
 function moveStop(view: EditorView, dir: 1 | -1): boolean {
+  if (view.state.readOnly) return false;
   let session = view.state.field(sessionField, false) ?? null;
   if (!session) return false;
   let active = session.active + dir;
@@ -209,6 +221,7 @@ function bodyStop(state: EditorState, session: Session, lineNo: number): number 
 
 // Tab: expand the trigger before the cursor, else jump to the next tabstop, else leave Tab alone.
 export function snippetTab(view: EditorView, snippets: Snippet[]): boolean {
+  if (view.state.readOnly) return false;
   const sel = view.state.selection;
   if (snippets.length && sel.ranges.length === 1 && sel.main.empty) {
     const match = findSnippet(view, sel.main.head, snippets, false);
@@ -223,6 +236,7 @@ export function snippetTab(view: EditorView, snippets: Snippet[]): boolean {
 export const snippetShiftTab = (view: EditorView) => moveStop(view, -1);
 
 export function smartEnter(view: EditorView): boolean {
+  if (view.state.readOnly || view.state.selection.ranges.length !== 1) return false;
   const sel = view.state.selection.main;
   const line = view.state.doc.lineAt(sel.head);
   // While a snippet is being filled in, Enter accepts its values and continues after the line.
@@ -236,11 +250,12 @@ export function smartEnter(view: EditorView): boolean {
   // A header row is one line: there, Enter moves on to the next value of the snippet instead.
   if (inSnippet && !step && moveStop(view, 1)) return true;
   if (inSnippet && step) {
-    const session = view.state.field(sessionField, false)!;
-    const body = bodyStop(view.state, session, line.number);
-    if (body >= 0) {
-      gotoStop(view, session, body);
-      return true;
+    for (let session = view.state.field(sessionField, false); session; session = session.parent) {
+      const body = bodyStop(view.state, session, line.number);
+      if (body >= 0) {
+        gotoStop(view, session, body);
+        return true;
+      }
     }
   }
 
@@ -276,7 +291,9 @@ export function algoEditor(snippets: () => Snippet[]): Extension {
     EditorView.domEventHandlers({
       compositionend(_event, view) {
         // Wait until the editor has taken in the composed text.
-        window.setTimeout(() => expandAtCursor(view, snippets()), 0);
+        view.dom.win.setTimeout(() => {
+          if (view.dom.isConnected && !view.state.readOnly) expandAtCursor(view, snippets());
+        }, 0);
         return false;
       },
     }),
