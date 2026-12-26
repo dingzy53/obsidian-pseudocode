@@ -27,8 +27,28 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export function loadSettings(data: unknown): Settings {
-  const stored = (data ?? {}) as Partial<Settings>;
-  return { ...DEFAULT_SETTINGS, ...stored, keywords: { ...DEFAULT_KEYWORDS, ...stored.keywords } };
+  const result = { ...DEFAULT_SETTINGS, keywords: { ...DEFAULT_KEYWORDS } };
+  if (!data || typeof data !== "object" || Array.isArray(data)) return result;
+  const stored = data as Partial<Settings>;
+  if (stored.align === "left" || stored.align === "center" || stored.align === "right") result.align = stored.align;
+  if (stored.font === "text" || stored.font === "mono") result.font = stored.font;
+  if (stored.commentAlign === "right" || stored.commentAlign === "inline") result.commentAlign = stored.commentAlign;
+  if (typeof stored.fontSize === "number" && Number.isFinite(stored.fontSize)) {
+    result.fontSize = Math.max(70, Math.min(150, stored.fontSize));
+  }
+  for (const key of ["lineNumbers", "indentGuides", "colors", "snippetsEnabled"] as const) {
+    if (typeof stored[key] === "boolean") result[key] = stored[key];
+  }
+  for (const key of ["snippets", "commentMarker"] as const) {
+    if (typeof stored[key] === "string") result[key] = stored[key];
+  }
+  const lists = stored.keywords;
+  if (lists && typeof lists === "object" && !Array.isArray(lists)) {
+    for (const group of Object.keys(DEFAULT_KEYWORDS) as KeywordGroup[]) {
+      if (typeof lists[group] === "string") result.keywords[group] = lists[group];
+    }
+  }
+  return result;
 }
 
 // Keyword lists and snippets that still equal their default are left out,
