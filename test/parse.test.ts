@@ -272,3 +272,19 @@ test("a stray space does not multiply every indent", () => {
   assert.deepEqual(steps.map((step) => step.level), [0, 0, 1, 2]);
   assert.deepEqual(parse("T\nI\nO\na\n b\n  c").steps.map((step) => step.level), [0, 1, 2]);
 });
+
+test("keywords match complete Unicode words, including local loop words", () => {
+  const keywords = compileKeywords({ ...DEFAULT_KEYWORDS, control: "für 如果 если end_if end-if", loop: "bis" });
+  assert.deepEqual(bold("FÜR i <- 1 bis n", { keywords }), ["FÜR", "bis"]);
+  assert.deepEqual(bold("如果 если end_if end-if", { keywords }), ["如果", "если", "end_if", "end-if"]);
+  assert.deepEqual(bold("fürst 如果有 если1 end_if_x", { keywords }), []);
+  assert.deepEqual(kinds("constructor"), ["text:constructor"]);
+});
+
+test("strings, math and declared calls keep their delimiters", () => {
+  assert.deepEqual(kinds('$\\$5$ $$x^2$$'), ["math:\\$5", "text: ", "math:x^2"]);
+  assert.deepEqual(kinds('"say \\"if\\""'), ['str:"say \\"if\\""']);
+  assert.ok(kinds("merge-sort(B)", { functions: new Set(["merge-sort"]) }).includes("fn:merge-sort"));
+  assert.equal(opensBlock('if s = "x // y" then return 1'), false);
+  assert.equal(opensBlock('while `//` do // note'), true);
+});

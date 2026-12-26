@@ -70,7 +70,7 @@ export function compileKeywords(lists: KeywordLists): Keywords {
 
 const BUILT_IN = compileKeywords(DEFAULT_KEYWORDS);
 
-const FOR_LINE = /^\s*(parallel\s+)?(for|foreach|forall)\b/i;
+const FIRST_WORD = /^\s*(?:parallel\s+)?([\p{L}\p{M}\p{N}_-]+)/iu;
 
 const SYMBOLS: Record<string, string> = {
   "<-": "←",
@@ -197,7 +197,7 @@ export function declaredFunctions(steps: Step[]): Set<string> {
 // One pass, earliest match wins:
 // \$ | $math$ | //comment | `code` | "string" | symbol | Function( | function( | word | number
 const INLINE =
-  /\\\$|\$([^$\n]+)\$|\/\/(.*)$|`([^`\n]+)`|"[^"\n]*"|<=>|<->|<-|->|<=|>=|=>|!=|\.{3}|\b[A-Z][\w-]*(?=\()|\b[a-z_]\w*(?=\()|\b[A-Za-z]+\b|\b\d+(?:\.\d+)?\b/g;
+  /\\\$|([$]{1,2})((?:\\.|[^$\\\n])+)\1|\/\/(.*)$|`([^`\n]+)`|"(?:\\.|[^"\\\n])*"|<=>|<->|<-|->|<=|>=|=>|!=|\.{3}|\d+(?:\.\d+)?(?![\p{L}\p{M}\p{N}_])|[\p{L}\p{M}\p{N}_]+(?:-[\p{L}_][\p{L}\p{M}\p{N}_]*)*/gu;
 
 // A name right after `function` / `procedure`.
 const DECLARED_NAME = /\s+([A-Za-z_][\w-]*)/y;
@@ -207,7 +207,10 @@ const ASSIGNED = /^\s*(<-|:=|=(?![=>]))/;
 
 export function tokenize(text: string, options: TokenizeOptions = {}): Token[] {
   const { plain = false, keywords = BUILT_IN, functions } = options;
-  const forLine = FOR_LINE.test(text);
+  const firstWord = FIRST_WORD.exec(text)?.[1].toLowerCase() ?? "";
+  // A custom control word can be the user's translation of a loop opener.
+  const forLine = ["for", "foreach", "forall"].includes(firstWord) ||
+    (keywords.control.has(firstWord) && !BUILT_IN.control.has(firstWord));
   const out: Token[] = [];
   let last = 0;
   const push = (t: Token) => {
@@ -230,17 +233,17 @@ export function tokenize(text: string, options: TokenizeOptions = {}): Token[] {
     last = m.index + s.length;
 
     if (s === "\\$") push({ t: "text", v: "$" });
-    else if (m[1] !== undefined) push({ t: "math", v: m[1] });
-    else if (m[2] !== undefined) {
+    else if (m[1] !== undefined) push({ t: "math", v: m[2] });
+    else if (m[3] !== undefined) {
       const prev = out[out.length - 1];
       if (prev && prev.t === "text" && !(prev.v = prev.v.trimEnd())) out.pop();
-      push({ t: "comment", c: tokenize(m[2].trim(), { plain: true }) });
+      push({ t: "comment", c: tokenize(m[3].trim(), { plain: true }) });
     }
-    else if (m[3] !== undefined) push({ t: "code", v: m[3] });
+    else if (m[4] !== undefined) push({ t: "code", v: m[4] });
     else if (s[0] === '"') push({ t: plain ? "text" : "str", v: s });
-    else if (SYMBOLS[s]) push({ t: "sym", v: SYMBOLS[s] });
+    else if (Object.prototype.hasOwnProperty.call(SYMBOLS, s)) push({ t: "sym", v: SYMBOLS[s] });
     else if (plain) push({ t: "text", v: s });
-    else if (/^\d/.test(s)) push({ t: "num", v: s });
+    else if (/^\d+(?:\.\d+)?$/.test(s)) push({ t: "num", v: s });
     else {
       const w = s.toLowerCase();
       const kind = ASSIGNED.test(text.slice(last)) ? null : kindOf(w, !text.slice(0, m.index).trim());
@@ -257,7 +260,14 @@ export function tokenize(text: string, options: TokenizeOptions = {}): Token[] {
         }
       }
       else if ((/^[A-Z]/.test(s) || functions?.has(s)) && text[last] === "(") push({ t: "fn", v: s });
-      else push({ t: "text", v: s });
+      else {
+        // In n-Max(x), the minus is subtraction, not part of the function name.
+        const suffix = text[last] === "(" ? /-([A-Z][\w-]*)$/.exec(s) : null;
+        if (suffix) {
+          push({ t: "text", v: s.slice(0, -suffix[1].length) });
+          push({ t: "fn", v: suffix[1] });
+        } else push({ t: "text", v: s });
+      }
     }
   }
   if (last < text.length) push({ t: "text", v: text.slice(last) });
@@ -270,7 +280,11 @@ const STARTS_OPEN = /^(parallel\s+)?(for|foreach|forall|while|if|elif|elsif|else
 // Should pressing Enter after this line indent the next one?
 // `strict` wants the closing `do` / `then` / `:`; otherwise a bare `for i from 1 to n` opens a block too.
 export function opensBlock(line: string, strict = false): boolean {
-  const s = line.replace(/\/\/.*$/, "").trim().toLowerCase();
+  const s = line.replace(INLINE, (match, math, _tex, comment, code) => {
+    if (comment !== undefined) return "";
+    if (math || code !== undefined || match.startsWith('"')) return "value";
+    return match;
+  }).trim().toLowerCase();
   if (ENDS_OPEN.test(s) || /^(function|procedure)\b/.test(s)) return true;
   return !strict && STARTS_OPEN.test(s) && !/\b(do|then)\b/.test(s);
 }
