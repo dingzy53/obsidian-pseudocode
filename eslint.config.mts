@@ -7,6 +7,7 @@ export default defineConfig(
 	globalIgnores([
 		'node_modules',
 		'esbuild.config.mjs',
+		'eslint.review.config.mjs',
 		'version-bump.mjs',
 		'versions.json',
 		'main.js',
