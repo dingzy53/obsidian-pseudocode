@@ -163,3 +163,25 @@ test("insertAlgoBlock surrounds blocks with blank lines and never splits a line 
   assert.equal(start.text, "above\n\n```algo\n\nInput: \nOutput: \n\n```\n\nbelow");
   assert.deepEqual(start.cursor, { line: 3, ch: 0 });
 });
+
+test("fences use the complete language name and skip indented code", () => {
+  const note = "    ```\n```algo-draft\nT\n```\n```ALGO extra\nT\n```";
+  assert.deepEqual(findFences(lines(note)), [
+    { algo: false, open: 1, close: 3 }, { algo: true, open: 4, close: 6 },
+  ]);
+});
+
+test("list and quote prefixes survive new block links", () => {
+  const list = lines("- ```algo\n  Sort\n  ```\n\n```algo\nReal\n```");
+  assert.equal(blockLink(list, 1)?.insert?.text, "\n  ^Sort");
+  assert.equal(blockLink(list, 5)?.id, "Real");
+  const callout = lines("> [!note]\n> > ~~~algo\n> >\n> > Binary Search\n> > ~~~\n> > next");
+  assert.equal(blockLink(callout, 3)?.insert?.text, "\n> > ^BinarySearch\n> >");
+});
+
+test("the insert command replaces a whitespace-only line", () => {
+  const insertion = insertAlgoBlock(["    "], { line: 0, ch: 2 });
+  assert.equal(insertion.from.ch, 0);
+  assert.equal(insertion.to?.ch, 4);
+  assert.ok(insertion.text.startsWith("```algo"));
+});

@@ -10,26 +10,33 @@ import {
 } from "@codemirror/state";
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 import { indentUnit } from "@codemirror/language";
-import { findFences } from "./link.ts";
-import { fieldOf, isSeparator, opensBlock } from "./parse.ts";
+import { findFences, quotePrefix } from "./link.ts";
+import { isSeparator, opensBlock, readHeader } from "./parse.ts";
 import { expand, matchSnippet, type Match, type Range, type Snippet } from "./snippets.ts";
 
-// The algo-aware view of a line: whether it sits in a fenced block, and which row of its header it is.
-// `index` counts lines from the opening fence, or from the last separator of a class block (0 = first line).
-function blockAt(doc: Text, lineNo: number): { algo: boolean; index: number } | null {
-  const fences = findFences(doc.iterLines(1, lineNo));
+function contentOf(line: string): string {
+  return line.slice(quotePrefix(line).length);
+}
+
+// Find the current member of a class block and use the renderer's header rules.
+function blockAt(doc: Text, lineNo: number): { algo: boolean; step: boolean } | null {
+  const fences = findFences(doc.iterLines(1, lineNo + 1));
   const fence = fences[fences.length - 1];
-  if (!fence || fence.close !== null) return null;
-  let start = fence.open + 1;
-  for (let n = start + 1; n < lineNo; n++) if (isSeparator(doc.line(n).text)) start = n;
-  return { algo: fence.algo, index: lineNo - start - 1 };
+  if (!fence || fence.close !== null || fence.open === lineNo - 1) return null;
+  const lines: string[] = [];
+  for (const raw of doc.iterLines(fence.open + 2, lineNo + 1)) {
+    const text = contentOf(raw);
+    if (isSeparator(text)) lines.length = 0;
+    else lines.push(text);
+  }
+  return { algo: fence.algo, step: readHeader(lines).at < lines.length };
 }
 
 // Finds the snippet to expand on line `lineNo`. Most snippets belong inside an algo block.
 // Those marked for the note run in plain text only, never inside any code block.
 function findMatch(doc: Text, lineNo: number, before: string, after: string, snippets: Snippet[], autoOnly: boolean) {
   let block: ReturnType<typeof blockAt> | undefined;
-  return matchSnippet(snippets, before, after, autoOnly, (snippet) => {
+  return matchSnippet(snippets, contentOf(before), after, autoOnly, (snippet) => {
     // Looked up only once a trigger has matched: it reads the note from the top.
     if (block === undefined) block = blockAt(doc, lineNo);
     return snippet.note ? !block : !!block?.algo;
@@ -101,7 +108,8 @@ const finished = (session: Session) =>
 // Replaces the trigger that ends at `pos` and selects the first tabstop.
 function expandSnippet(view: EditorView, match: Match, pos: number): void {
   const { state } = view;
-  const indent = /^\s*/.exec(state.doc.lineAt(pos).text)![0];
+  const line = state.doc.lineAt(pos).text;
+  const indent = quotePrefix(line) + /^\s*/.exec(contentOf(line))![0];
   const { text, stops } = expand(match.snippet.replacement, match.groups, indent, state.facet(indentUnit) || "    ");
   const from = pos - match.length;
   const to = from + text.length;
@@ -194,7 +202,7 @@ function bodyStop(state: EditorState, session: Session, lineNo: number): number 
   for (let i = session.active + 1; i < session.stops.length; i++) {
     const at = doc.lineAt(session.stops[i][0].from);
     if (session.stops[i].every((r) => doc.lineAt(r.from).number === lineNo)) continue;
-    return at.number === lineNo + 1 && !at.text.trim() ? i : -1;
+    return at.number === lineNo + 1 && !contentOf(at.text).trim() ? i : -1;
   }
   return -1;
 }
@@ -224,8 +232,7 @@ export function smartEnter(view: EditorView): boolean {
 
   const block = blockAt(view.state.doc, line.number);
   if (!block?.algo) return false;
-  // The first three lines are title / input / output, and labelled header rows may follow.
-  const step = block.index >= 3 && !fieldOf(line.text);
+  const step = block.step;
   // A header row is one line: there, Enter moves on to the next value of the snippet instead.
   if (inSnippet && !step && moveStop(view, 1)) return true;
   if (inSnippet && step) {
@@ -237,11 +244,11 @@ export function smartEnter(view: EditorView): boolean {
     }
   }
 
-  const lead = /^\s*/.exec(line.text)![0];
+  const lead = quotePrefix(line.text) + /^\s*/.exec(contentOf(line.text))![0];
   const before = line.text.slice(0, pos - line.from);
   // Mid-line, only a finished `... do` / `... then` pushes the rest of the line into the block.
   const midLine = line.text.slice(pos - line.from).trim() !== "";
-  const opens = step && opensBlock(before, midLine);
+  const opens = step && opensBlock(contentOf(before), midLine);
   const insert = "\n" + lead + (opens ? view.state.facet(indentUnit) || "    " : "");
 
   view.dispatch({

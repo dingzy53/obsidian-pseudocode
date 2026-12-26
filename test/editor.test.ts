@@ -421,3 +421,13 @@ test("rows after a separator are header rows again, even deep in the block", () 
   const indented = "```algo\nT\nI\nO\nx <- 1\n    ---\nA(i) do|\nI\nO\n```";
   assert.match(press(indented), /A\(i\) do\n\|\nI/);
 });
+
+test("Enter respects labelled untitled headers, lists, and quoted algorithms", () => {
+  assert.match(press("```algo\nInput: A\nOutput: B\nwhile x do|\n```"), /do\n {4}\|/);
+  assert.match(press("- ```ALGO\n  Input: A\n  while x do|\n  ```"), /do\n {6}\|/);
+  assert.match(press("> ~~~algo\n> Input: A\n> while x do|\n> ~~~"), /do\n> {5}\|/);
+  assert.ok(press("```algo-draft\nInput: A\nwhile x do|\n```").startsWith("D:"));
+  const e = editor("> ~~~algo\n> Input: A\n> |\n> ~~~");
+  e.type("for ");
+  assert.match(e.show(), /> for \[i\] from 1 to n:\n> {5}\n/);
+});

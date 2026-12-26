@@ -2,8 +2,13 @@
 
 import { fieldOf, isSeparator } from "./parse.ts";
 
-// Backticks with another backtick after them on the line are inline code, not a fence. Tildes have no such rule.
-const FENCE = /^\s*(`{3,}(?!.*`)|~{3,})(.*)$/;
+// Quote markers belong to the note. Preserve them on newly inserted lines.
+export function quotePrefix(line: string): string {
+  return /^(?: {0,3}>[ \t]?)+/.exec(line)?.[0] ?? "";
+}
+
+const LIST = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 export interface Fence {
   algo: boolean;
@@ -16,26 +21,40 @@ export interface Fence {
 export function findFences(lines: Iterable<string>): Fence[] {
   const out: Fence[] = [];
   let mark = "";
+  let depth = 0;
+  let listIndent = 0;
   let current: Fence | null = null;
   let n = -1;
   for (const text of lines) {
     n++;
-    const m = FENCE.exec(text);
-    if (!m) continue;
+    const prefix = quotePrefix(text);
+    const quotes = prefix.split(">").length - 1;
+    let content = text.slice(prefix.length);
+    if (current && quotes < depth) current = null;
     if (!current) {
+      const list = LIST.exec(content);
+      if (list) listIndent = list[0].length;
+      else if (content.trim() && !content.startsWith(" ".repeat(listIndent))) listIndent = 0;
+      content = content.slice(listIndent);
+      const m = FENCE.exec(content);
+      if (!m || (m[1][0] === "`" && m[2].includes("`"))) continue;
       mark = m[1];
-      current = { algo: /^\s*algo\b/.test(m[2]), open: n, close: null };
+      depth = quotes;
+      current = { algo: /^\s*algo(?:\s|$)/i.test(m[2]), open: n, close: null };
       out.push(current);
-    } else if (m[1][0] === mark[0] && m[1].length >= mark.length && !m[2].trim()) {
-      current.close = n;
-      current = null;
+    } else if (quotes === depth) {
+      const m = FENCE.exec(content.startsWith(" ".repeat(listIndent)) ? content.slice(listIndent) : content);
+      if (m && m[1][0] === mark[0] && m[1].length >= mark.length && !m[2].trim()) {
+        current.close = n;
+        current = null;
+      }
     }
   }
   return out;
 }
 
 // Block identifiers hold Latin letters, digits and dashes.
-const OWN_LINE = /^\s*(?:>\s*)?\^([A-Za-z0-9-]+)\s*$/;
+const OWN_LINE = /^\s*(?:>\s*)*\^([A-Za-z0-9-]+)\s*$/;
 const ANYWHERE = /(?:^|[\s>])\^([A-Za-z0-9-]+)\s*$/;
 
 // `SiftUp(i)` becomes `SiftUp`, `Priority Queue` becomes `PriorityQueue`.
@@ -55,11 +74,13 @@ function aliasFromTitle(title: string): string {
   return title.split("(")[0].replace(/[[\]|^#]/g, "").trim();
 }
 
-// The title of a block: its first line, unless that line is a separator, a header row or empty.
+// Skip blank lines just as the renderer does.
 function titleOf(lines: string[], fence: Fence): string {
-  const first = lines[fence.open + 1] ?? "";
-  if (fence.close === fence.open + 1 || isSeparator(first) || fieldOf(first)) return "";
-  return first.trim();
+  for (let i = fence.open + 1; i < (fence.close ?? lines.length); i++) {
+    const first = lines[i].slice(quotePrefix(lines[i]).length).trim();
+    if (first) return isSeparator(first) || fieldOf(first) ? "" : first;
+  }
+  return "";
 }
 
 export interface BlockLink {
@@ -76,12 +97,14 @@ export function blockLink(lines: string[], at: number): BlockLink | null {
 
   const title = titleOf(lines, fence);
   const alias = aliasFromTitle(title);
+  const prefix = /^[\s>]*/.exec(lines[fence.close])![0];
+  const gapText = "\n" + prefix.trimEnd();
   const own = OWN_LINE.exec(lines[fence.close + 1] ?? "");
   if (own) {
     // An id that sits right above more text is a paragraph of its own: give it the blank line it needs.
     const after = lines[fence.close + 2];
-    const gap = after !== undefined && after.trim() !== "";
-    const insert = gap ? { line: fence.close + 1, text: "\n" } : null;
+    const gap = after !== undefined && after.slice(quotePrefix(after).length).trim() !== "";
+    const insert = gap ? { line: fence.close + 1, text: gapText } : null;
     return { id: own[1], alias: alias || own[1], insert };
   }
 
@@ -97,12 +120,13 @@ export function blockLink(lines: string[], at: number): BlockLink | null {
   // Obsidian attaches the id to the block above it only when a blank line follows. Text or another
   // fence right after it would make the id line a paragraph of its own, with no link target.
   const next = lines[fence.close + 1];
-  const gap = next !== undefined && next.trim() !== "";
-  return { id, alias: alias || id, insert: { line: fence.close, text: `\n^${id}${gap ? "\n" : ""}` } };
+  const gap = next !== undefined && next.slice(quotePrefix(next).length).trim() !== "";
+  return { id, alias: alias || id, insert: { line: fence.close, text: `\n${prefix}^${id}${gap ? gapText : ""}` } };
 }
 
 export interface BlockInsertion {
   from: { line: number; ch: number };
+  to?: { line: number; ch: number };
   text: string;
   cursor: { line: number; ch: number };
 }
@@ -118,7 +142,8 @@ export function insertAlgoBlock(lines: string[], cursor: { line: number; ch: num
     const prevNonEmpty = cursor.line > 0 && (lines[cursor.line - 1] ?? "").trim() !== "";
     const before = prevNonEmpty ? "\n" : "";
     return {
-      from: { line: cursor.line, ch: lineText.length },
+      from: { line: cursor.line, ch: 0 },
+      to: { line: cursor.line, ch: lineText.length },
       text: before + BLOCK_TEMPLATE,
       cursor: { line: cursor.line + (before ? 1 : 0) + 1, ch: 0 },
     };

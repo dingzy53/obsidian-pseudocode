@@ -106,7 +106,7 @@ export default class PlainPseudocode extends Plugin {
       name: "Insert pseudocode block",
       editorCallback: (editor) => {
         const ins = insertAlgoBlock(editor.getValue().split("\n"), editor.getCursor());
-        editor.replaceRange(ins.text, ins.from);
+        editor.replaceRange(ins.text, ins.from, ins.to);
         editor.setCursor(ins.cursor);
       },
     });
