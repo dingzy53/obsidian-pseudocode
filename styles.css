@@ -227,3 +227,26 @@
   background-color: var(--background-modifier-hover);
   border-radius: var(--radius-s);
 }
+
+@media print {
+  .algo .algo-box {
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+
+  .algo .algo-title,
+  .algo .algo-io,
+  .algo .algo-group-note {
+    break-after: avoid;
+  }
+
+  .algo .algo-line,
+  .algo .algo-io {
+    break-inside: avoid;
+  }
+
+  .algo .algo-content {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+}
