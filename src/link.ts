@@ -30,7 +30,13 @@ export function findFences(lines: Iterable<string>): Fence[] {
     const prefix = quotePrefix(text);
     const quotes = prefix.split(">").length - 1;
     let content = text.slice(prefix.length);
-    if (current && quotes < depth) current = null;
+    if (current && (quotes < depth || (content.trim() && !content.startsWith(" ".repeat(listIndent))))) {
+      // Leaving the container implicitly ends this unfinished block. A
+      // subsequent cursor in plain text must not count as part of it.
+      out.pop();
+      current = null;
+      listIndent = 0;
+    }
     if (!current) {
       const list = LIST.exec(content);
       if (list) listIndent = list[0].length;

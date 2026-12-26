@@ -288,3 +288,8 @@ test("strings, math and declared calls keep their delimiters", () => {
   assert.equal(opensBlock('if s = "x // y" then return 1'), false);
   assert.equal(opensBlock('while `//` do // note'), true);
 });
+
+test("URLs and repeated comment markers inside a comment are text", () => {
+  const url = "https://example.org/" + "/".repeat(10000);
+  assert.deepEqual(tokenize("// " + url), [{ t: "comment", c: [{ t: "text", v: url }] }]);
+});

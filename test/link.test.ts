@@ -185,3 +185,8 @@ test("the insert command replaces a whitespace-only line", () => {
   assert.equal(insertion.to?.ch, 4);
   assert.ok(insertion.text.startsWith("```algo"));
 });
+
+test("leaving an unclosed callout or list ends its editor scope", () => {
+  assert.deepEqual(findFences(lines("> ```algo\n> Title\noutside")), []);
+  assert.deepEqual(findFences(lines("- ~~~algo\n  Title\noutside")), []);
+});

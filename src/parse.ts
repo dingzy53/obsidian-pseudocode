@@ -197,7 +197,7 @@ export function declaredFunctions(steps: Step[]): Set<string> {
 // One pass, earliest match wins:
 // \$ | $math$ | //comment | `code` | "string" | symbol | Function( | function( | word | number
 const INLINE =
-  /\\\$|([$]{1,2})((?:\\.|[^$\\\n])+)\1|\/\/(.*)$|`([^`\n]+)`|"(?:\\.|[^"\\\n])*"|<=>|<->|<-|->|<=|>=|=>|!=|\.{3}|\d+(?:\.\d+)?(?![\p{L}\p{M}\p{N}_])|[\p{L}\p{M}\p{N}_]+(?:-[\p{L}_][\p{L}\p{M}\p{N}_]*)*/gu;
+  /\\\$|([$]{1,2})((?:\\.|[^$\\\n])+)\1|(\/\/)|`([^`\n]+)`|"(?:\\.|[^"\\\n])*"|<=>|<->|<-|->|<=|>=|=>|!=|\.{3}|\d+(?:\.\d+)?(?![\p{L}\p{M}\p{N}_])|[\p{L}\p{M}\p{N}_]+(?:-[\p{L}_][\p{L}\p{M}\p{N}_]*)*/gu;
 
 // A name right after `function` / `procedure`.
 const DECLARED_NAME = /\s+([A-Za-z_][\w-]*)/y;
@@ -207,6 +207,7 @@ const ASSIGNED = /^\s*(<-|:=|=(?![=>]))/;
 
 export function tokenize(text: string, options: TokenizeOptions = {}): Token[] {
   const { plain = false, keywords = BUILT_IN, functions } = options;
+  const first = text.search(/\S/);
   const firstWord = FIRST_WORD.exec(text)?.[1].toLowerCase() ?? "";
   // A custom control word can be the user's translation of a loop opener.
   const forLine = ["for", "foreach", "forall"].includes(firstWord) ||
@@ -234,10 +235,12 @@ export function tokenize(text: string, options: TokenizeOptions = {}): Token[] {
 
     if (s === "\\$") push({ t: "text", v: "$" });
     else if (m[1] !== undefined) push({ t: "math", v: m[2] });
-    else if (m[3] !== undefined) {
+    else if (m[3] !== undefined && !plain) {
       const prev = out[out.length - 1];
       if (prev && prev.t === "text" && !(prev.v = prev.v.trimEnd())) out.pop();
-      push({ t: "comment", c: tokenize(m[3].trim(), { plain: true }) });
+      push({ t: "comment", c: tokenize(text.slice(last).trim(), { plain: true }) });
+      last = text.length;
+      break;
     }
     else if (m[4] !== undefined) push({ t: "code", v: m[4] });
     else if (s[0] === '"') push({ t: plain ? "text" : "str", v: s });
@@ -246,7 +249,7 @@ export function tokenize(text: string, options: TokenizeOptions = {}): Token[] {
     else if (/^\d+(?:\.\d+)?$/.test(s)) push({ t: "num", v: s });
     else {
       const w = s.toLowerCase();
-      const kind = ASSIGNED.test(text.slice(last)) ? null : kindOf(w, !text.slice(0, m.index).trim());
+      const kind = ASSIGNED.test(text.slice(last)) ? null : kindOf(w, m.index === first);
       if (kind) {
         push({ t: "kw", v: s, k: kind });
         if (w === "function" || w === "procedure") {
@@ -280,11 +283,10 @@ const STARTS_OPEN = /^(parallel\s+)?(for|foreach|forall|while|if|elif|elsif|else
 // Should pressing Enter after this line indent the next one?
 // `strict` wants the closing `do` / `then` / `:`; otherwise a bare `for i from 1 to n` opens a block too.
 export function opensBlock(line: string, strict = false): boolean {
-  const s = line.replace(INLINE, (match, math, _tex, comment, code) => {
-    if (comment !== undefined) return "";
+  const s = line.replace(INLINE, (match, math, _tex, _comment, code) => {
     if (math || code !== undefined || match.startsWith('"')) return "value";
     return match;
-  }).trim().toLowerCase();
+  }).split("//", 1)[0].trim().toLowerCase();
   if (ENDS_OPEN.test(s) || /^(function|procedure)\b/.test(s)) return true;
   return !strict && STARTS_OPEN.test(s) && !/\b(do|then)\b/.test(s);
 }
