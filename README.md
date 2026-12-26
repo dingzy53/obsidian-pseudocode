@@ -68,7 +68,7 @@ The source stays readable as plain text. Nothing below needs a backslash command
 - **Line 1** is the title, **line 2** the input and **line 3** the output. The `Input:` and `Output:` labels are optional, and an empty value or `-` hides the row.
 - Write another label to have it shown instead: `Require:`, `Ensure:`, `Data:`, `Result:`, `Parameters:`, `Returns:`, `Precondition:`, `Postcondition:` or `Globals:`.
 - More labeled rows may follow line 3. The first line without one of these labels is step 1.
-- Line 1 may stay empty: a block that starts with `Input:` (or another label) simply has no title.
+- Line 1 may stay empty: a block that starts with `Input:` (or another label) simply has no title. In that case, the first unlabelled text is a step, even if you only supplied one header row.
 
 ````
 ```algo
@@ -103,10 +103,12 @@ There are five lists of keywords, close to what the LaTeX `algorithmic` packages
 | List | Default words | Where they count |
 | --- | --- | --- |
 | Control flow | `if then else elif elsif elseif` `for foreach forall while do repeat until loop` `switch case default otherwise` `try catch finally` `begin end endif endfor endwhile endloop endswitch endfunction endprocedure` `function procedure return break continue` | Anywhere in a step. |
-| Loop words | `to downto from in each all by step parallel` | Only on a line that starts with `for`, `foreach` or `forall`, so "add x to S" stays plain. Shown like control flow. |
+| Loop words | `to downto from in each all by step parallel` | Only on a line that starts with `for`, `foreach`, `forall` or a custom control word, so "add x to S" stays plain. Shown like control flow. |
 | Statements | `print read write input output call swap assert error throw raise yield goto exit halt` | Only as the first word of a step, so "the error is small" stays plain. |
 | Operators | `and or not xor mod` | Anywhere in a step. |
 | Constants | `true false nil null` | Anywhere in a step. |
+
+You can use Unicode words such as `如果` or `mientras`. Separate them from variables with spaces or punctuation. A custom control word at the start of a step can introduce a translated loop.
 
 A word that is assigned to is never a keyword, so `end <- n` and `step = 2` keep their variables plain.
 
@@ -261,14 +263,14 @@ Paste this over the definitions to try everything out.
 
   // The default that creates a block. "n" makes it run in the note, outside any code block.
   // Enter or Tab moves from the title ($0) to the input, the output and the first step.
-  { "trigger": "algo ", "replacement": "```algo\\n$0\\nInput: $1\\nOutput: $2\\n$3\\n```", "options": "Abn" },
+  { "trigger": "algo ", "replacement": "```algo\n$0\nInput: $1\nOutput: $2\n$3\n```", "options": "Abn" },
 
   // The same word inside a block + Tab starts the next algorithm of a class block (no "n" or "A" option).
-  { "trigger": "algo", "replacement": "---\\n$0\\nInput: $1\\nOutput: $2\\n$3", "options": "b" },
+  { "trigger": "algo", "replacement": "---\n$0\nInput: $1\nOutput: $2\n$3", "options": "bw" },
 
   // Another default. "t" keeps it out of math, so $mk$ can still be typed.
   // Result: $$ with the cursor between the dollars, then Tab to continue after the math.
-  { "trigger": "mk", "replacement": "$${0}$$1", "options": "At" },
+  { "trigger": "mk", "replacement": "$${0}$$1", "options": "Atw" },
 
   // No "A": type "fore" and press Tab.
   // \n starts a new line, \t indents it. $2 is an empty tabstop inside the loop body.
@@ -340,7 +342,21 @@ Colors and fonts follow your theme. Override any `.algo-*` rule from a CSS snipp
 
 - No network access, and no files outside the vault.
 - **Clipboard:** written only by **Copy link to pseudocode block**, never read.
-- **Note changes:** the same command adds a `^id` line after the block, if it has none. Nothing else edits your notes.
+- **Note changes:** the same command adds a `^id` line after the block, if it has none. Inserting a block, expanding snippets and smart indentation also edit your text.
+
+## Limitations
+
+- Smart indentation recognises the built-in English block openers and trailing colons. Changing keyword colours or lists does not change those rules.
+- Automatic snippets and smart Enter leave multiple selections alone. Read-only editors keep their normal keyboard behaviour.
+- Invalid math stays visible as source text. Very wide formulas can still exceed the printable width.
+
+## Development
+
+Use Node.js 22 or 24. Run `npm ci`, then `npm run dev` to watch the source. For a full local check, run `npm run lint`, `npm run lint:review`, `npm test`, `npm run build` and `npm run check:mobile`. Run `npm run test:e2e` and `npm run test:e2e:mobile` with a graphical display or Xvfb.
+
+### Releasing
+
+Run `npm version patch` (or `minor` or `major`) to update the version files. Pushing the matching bare version tag starts the release workflow. It checks the version files and publishes `main.js`, `manifest.json` and `styles.css`.
 
 ## License
 

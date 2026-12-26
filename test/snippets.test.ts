@@ -63,6 +63,12 @@ test("the README example loads", () => {
     const { snippets, error } = parseSnippets(block);
     assert.equal(error, null);
     assert.ok(snippets.length > 10);
+    const defaults = parseSnippets(DEFAULT_SNIPPETS).snippets;
+    for (const { trigger, replacement } of defaults) {
+      const example = snippets.find((s) => s.trigger === trigger);
+      assert.ok(example);
+      assert.deepEqual(expand(example.replacement, [], "", "    "), expand(replacement, [], "", "    "));
+    }
   }
 });
 
