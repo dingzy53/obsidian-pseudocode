@@ -27,6 +27,21 @@ const bundle = build({
   write: false, format: "cjs", target: "es2021",
 });
 
+interface Block {
+  onload(): void;
+  draw(): Promise<void>;
+}
+
+interface TestPlugin {
+  onload(): Promise<void>;
+  onunload(): void;
+  settings: { fontSize: number };
+  saveData(data: { fontSize: number }): Promise<void>;
+  saveSettings(redraw: boolean): Promise<void>;
+  blocks: Set<Block>;
+  processor(source: string, root: Element, context: { addChild(child: Block): void }): Promise<void>;
+}
+
 async function harness() {
   const pending: (() => void)[] = [];
   const obsidian = {
@@ -43,6 +58,7 @@ async function harness() {
     MarkdownRenderChild: class {
       containerEl: Element;
       constructor(root: Element) { this.containerEl = root; }
+      onunload() {}
       unload() { this.onunload(); }
     },
     loadMathJax: () => new Promise<void>((resolve) => pending.push(resolve)),
@@ -52,7 +68,7 @@ async function harness() {
     },
     finishRenderMath: async () => {},
   };
-  const module = { exports: {} };
+  const module = { exports: {} as { default: new () => TestPlugin } };
   const require = createRequire(import.meta.url);
   runInNewContext((await bundle).outputFiles[0].text, {
     module, require: (name: string) => name === "obsidian" ? obsidian : require(name),
@@ -86,4 +102,29 @@ test("unloading while MathJax loads leaves the container alone", async () => {
   await draw;
   assert.equal(root.paints, 0);
   assert.equal(plugin.blocks.size, 0);
+});
+
+test("rapid settings changes coalesce while an earlier write is pending", async () => {
+  const { plugin, pending, draw } = await harness();
+  pending[0]();
+  await draw;
+  const sizes: number[] = [];
+  const finish: (() => void)[] = [];
+  plugin.saveData = ({ fontSize }) => {
+    sizes.push(fontSize);
+    return new Promise((resolve) => finish.push(resolve));
+  };
+  plugin.settings.fontSize = 80;
+  const first = plugin.saveSettings(false);
+  await Promise.resolve();
+  plugin.settings.fontSize = 90;
+  const second = plugin.saveSettings(false);
+  plugin.settings.fontSize = 110;
+  assert.equal(plugin.saveSettings(false), second);
+  assert.deepEqual(sizes, [80]);
+  finish[0]();
+  await first;
+  assert.deepEqual(sizes, [80, 110]);
+  finish[1]();
+  await second;
 });
