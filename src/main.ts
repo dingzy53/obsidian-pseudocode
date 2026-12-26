@@ -1,7 +1,7 @@
 import { MarkdownRenderChild, Notice, Plugin, finishRenderMath, loadMathJax, renderMath } from "obsidian";
 import { algoEditor } from "./editor.ts";
 import { blockLink, insertAlgoBlock } from "./link.ts";
-import { parse, parseGroup } from "./parse.ts";
+import { parse, parseGroup, type Group, type Model } from "./parse.ts";
 import { render, type MathFn } from "./render.ts";
 import { DEFAULT_SETTINGS, loadSettings, renderOptions, storedSettings, type Settings } from "./settings.ts";
 import { AlgoSettingTab } from "./settings-tab.ts";
@@ -11,11 +11,15 @@ import { parseSnippets, type Snippet } from "./snippets.ts";
 class AlgoBlock extends MarkdownRenderChild {
   private plugin: PlainPseudocode;
   private source: string;
+  private readonly model: Model | Group;
+  private sequence = 0;
+  private detached = false;
 
   constructor(el: HTMLElement, plugin: PlainPseudocode, source: string) {
     super(el);
     this.plugin = plugin;
     this.source = source;
+    this.model = parseGroup(source) ?? parse(source);
   }
 
   onload() {
@@ -23,27 +27,46 @@ class AlgoBlock extends MarkdownRenderChild {
   }
 
   onunload() {
+    this.detached = true;
     this.plugin.blocks.delete(this);
   }
 
   async draw() {
-    let math: MathFn = (tex) => document.createTextNode(`$${tex}$`);
+    const seq = ++this.sequence;
+    const current = () => !this.detached && seq === this.sequence;
+    const literal: MathFn = (tex) => this.containerEl.doc.createTextNode(`$${tex}$`);
+    let math = literal;
     let usedMath = false;
     if (this.source.includes("$")) {
       try {
         await loadMathJax();
         math = (tex) => {
-          usedMath = true;
-          return renderMath(tex, false);
+          try {
+            const node = renderMath(tex, false);
+            usedMath = true;
+            return node;
+          } catch {
+            return literal(tex);
+          }
         };
-      } catch (e) {
-        console.error("plain-pseudocode: MathJax unavailable", e);
+      } catch (error) {
+        console.error("plain-pseudocode: MathJax unavailable", error);
       }
     }
-    // Nothing is awaited between clearing and filling, so overlapping redraws cannot double up.
-    this.containerEl.empty();
-    render(parseGroup(this.source) ?? parse(this.source), this.containerEl, math, renderOptions(this.plugin.settings));
-    if (usedMath) await finishRenderMath();
+    if (!current()) return;
+    const paint = (renderer: MathFn) => {
+      this.containerEl.empty();
+      render(this.model, this.containerEl, renderer, this.plugin.options);
+    };
+    paint(math);
+    if (usedMath) {
+      try {
+        await finishRenderMath();
+      } catch (error) {
+        console.error("plain-pseudocode: Could not finish math", error);
+        if (current()) paint(literal);
+      }
+    }
   }
 }
 
@@ -51,9 +74,22 @@ export default class PlainPseudocode extends Plugin {
   settings: Settings = DEFAULT_SETTINGS;
   snippets: Snippet[] = [];
   blocks = new Set<AlgoBlock>();
+  options = renderOptions(DEFAULT_SETTINGS);
+  private stopped = false;
+  private lastSave = Promise.resolve();
+  private pendingSave: Promise<void> | null = null;
+  private redrawPending = false;
+
+  onunload() {
+    this.stopped = true;
+    for (const block of this.blocks) block.unload();
+    this.blocks.clear();
+  }
 
   async onload() {
     this.settings = loadSettings(await this.loadData());
+    if (this.stopped) return;
+    this.options = renderOptions(this.settings);
     this.loadSnippets();
     this.addSettingTab(new AlgoSettingTab(this.app, this));
 
@@ -99,7 +135,7 @@ export default class PlainPseudocode extends Plugin {
   // The only use of the clipboard: the link is written to it, nothing is read from it.
   private async copy(text: string) {
     try {
-      await navigator.clipboard.writeText(text);
+      await activeWindow.navigator.clipboard.writeText(text);
       new Notice(`Copied ${text}`);
     } catch {
       new Notice("Could not copy the link");
@@ -114,8 +150,27 @@ export default class PlainPseudocode extends Plugin {
   }
 
   // `redraw` is for settings that change how a block looks.
-  async saveSettings(redraw = true) {
-    await this.saveData(storedSettings(this.settings));
-    if (redraw) for (const block of this.blocks) void block.draw();
+  saveSettings(redraw = true): Promise<void> {
+    this.redrawPending ||= redraw;
+    if (this.pendingSave) return this.pendingSave;
+    this.pendingSave = this.lastSave.then(async () => {
+      this.pendingSave = null;
+      const refresh = this.redrawPending;
+      this.redrawPending = false;
+      if (refresh && !this.stopped) {
+        this.options = renderOptions(this.settings);
+        for (const block of this.blocks) void block.draw().catch((error: unknown) => {
+          console.error("plain-pseudocode: Could not redraw block", error);
+        });
+      }
+      try {
+        await this.saveData(storedSettings(this.settings));
+      } catch (error) {
+        console.error("plain-pseudocode: Could not save settings", error);
+        if (!this.stopped) new Notice("Could not save pseudocode preferences.");
+      }
+    });
+    this.lastSave = this.pendingSave;
+    return this.pendingSave;
   }
 }
