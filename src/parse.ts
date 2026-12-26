@@ -95,34 +95,42 @@ export function fieldOf(line: string): Field | null {
   return m ? { label: m[1][0].toUpperCase() + m[1].slice(1), value: m[2].trim() } : null;
 }
 
-export function parse(source: string): Model {
-  const lines = source.replace(/\r\n?/g, "\n").split("\n");
-  while (lines.length && !lines[0].trim()) lines.shift();
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-
-  // A block may start with its header rows: the title line was left empty.
-  const untitled = lines.length > 0 && fieldOf(lines[0]) !== null;
-  const first = untitled ? 0 : 1;
-
-  // The two lines after the title are always header rows; labelled rows may follow them.
+/** Shared with smart Enter so the editor and the renderer agree on the first step. */
+export function readHeader(lines: string[]): { title: string; fields: Field[]; at: number } {
+  const start = lines.findIndex((line) => line.trim());
+  if (start < 0) return { title: "", fields: [], at: lines.length };
+  const untitled = fieldOf(lines[start]) !== null;
+  const first = untitled ? start : start + 1;
   const fields: Field[] = [];
   let at = first;
   for (; at < lines.length; at++) {
     const labelled = fieldOf(lines[at]);
-    if (at > first + 1 && !labelled) break;
-    const field = labelled ?? { label: at === first ? "Input" : "Output", value: lines[at].trim() };
+    const value = lines[at].trim();
+    // Only a titled block has two positional header slots.
+    if (!labelled && (at > first + 1 || (untitled && value && value !== "-"))) break;
+    const field = labelled ?? { label: at === first ? "Input" : "Output", value };
     if (field.value && field.value !== "-") fields.push(field);
   }
+  return { title: untitled ? "" : lines[start].trim(), fields, at };
+}
 
+export function parse(source: string): Model {
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  const { title, fields, at } = readHeader(lines);
   const rest = lines.slice(at).map((l) => expandTabs(l.trimEnd()));
   const indentOf = (l: string) => l.length - l.trimStart().length;
   const indents = rest.filter((l) => l.trim()).map(indentOf);
-  const base = indents.length ? Math.min(...indents) : 0;
+  const base = indents.length ? indents.reduce((a, b) => Math.min(a, b)) : 0;
   const offsets = indents.map((n) => n - base).filter((n) => n > 0);
-  const unit = offsets.length ? Math.min(...offsets) : TAB;
+  // One stray space should not turn every four-space indent into four guides.
+  const regular = offsets.filter((n) => n > 1);
+  const unit = regular.length && offsets.filter((n) => n === 1).length === 1 && !regular.includes(2)
+    ? regular.reduce((a, b) => Math.min(a, b))
+    : offsets.length ? offsets.reduce((a, b) => Math.min(a, b)) : TAB;
 
   return {
-    title: untitled ? "" : (lines[0] ?? "").trim(),
+    title,
     fields,
     steps: rest.map((l) =>
       l.trim()
