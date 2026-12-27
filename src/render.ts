@@ -56,7 +56,7 @@ export function render(model: Model | Group, root: HTMLElement, math: MathFn, op
           appendComment(parent, tok.c, "algo-comment");
           break;
         default:
-          parent.appendChild(document.createTextNode(tok.v));
+          parent.appendChild(parent.doc.createTextNode(tok.v));
       }
     }
   };
@@ -92,18 +92,19 @@ export function render(model: Model | Group, root: HTMLElement, math: MathFn, op
 
   // One algorithm: title, header rows and numbered steps.
   const drawModel = (parent: HTMLElement, m: Model) => {
-    if (m.title) el(parent, "div", "algo-title", m.title);
+    if (m.title) appendTokens(el(parent, "div", "algo-title"), tokenize(m.title, { plain: true }));
     drawFields(parent, m.fields);
 
     const body = el(parent, "div", "algo-body");
     let n = 0;
+    let level = 0;
     m.steps.forEach((step, i) => {
-      let level = step.level;
-      if (step.blank) {
-        // Keep scope guides unbroken across a spacer row.
-        const prev = m.steps[i - 1];
-        const next = m.steps.slice(i + 1).find((s) => !s.blank);
-        level = prev && next ? Math.min(prev.blank ? 0 : prev.level, next.level) : 0;
+      if (!step.blank) level = step.level;
+      else if (i === 0 || !m.steps[i - 1].blank) {
+        // Compute the shared depth only once for a run of blank lines.
+        let next = i + 1;
+        while (m.steps[next]?.blank) next++;
+        level = Math.min(level, m.steps[next]?.level ?? 0);
       }
       const row = el(body, "div", step.blank ? "algo-line algo-blank" : "algo-line");
       if (options.lineNumbers) el(row, "span", "algo-ln", step.blank ? "" : String(++n));
@@ -132,7 +133,7 @@ export function render(model: Model | Group, root: HTMLElement, math: MathFn, op
   }
 
   box.addClass("algo-group");
-  if (model.title) el(box, "div", "algo-title algo-group-title", model.title);
+  if (model.title) appendTokens(el(box, "div", "algo-title algo-group-title"), tokenize(model.title, { plain: true }));
   drawFields(box, model.fields);
   for (const note of model.notes) appendTokens(el(box, "div", "algo-group-note"), tokenize(note, { plain: true }));
   for (const member of model.members) drawModel(el(box, "div", "algo-member"), member);

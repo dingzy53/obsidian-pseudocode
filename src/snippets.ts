@@ -38,14 +38,14 @@ export const DEFAULT_SNIPPETS = `[
   { "trigger": "for ", "replacement": "for \${0:i} from \${1:1} to \${2:n}:\\n\\t$3", "options": "Ab" },
 
   // Type "mk" for inline math. Tab leaves the math.
-  { "trigger": "mk", "replacement": "$\${0}$$1", "options": "At" },
+  { "trigger": "mk", "replacement": "$\${0}$$1", "options": "Atw" },
 
   // In the note: type "algo" and a space at the start of a line for a new block.
   // Enter or Tab moves from the title to the input, the output and the first step.
   { "trigger": "algo ", "replacement": "\`\`\`algo\\n$0\\nInput: $1\\nOutput: $2\\n$3\\n\`\`\`", "options": "Abn" },
 
   // Inside a block: type "algo" and press Tab at the start of a line for the next algorithm.
-  { "trigger": "algo", "replacement": "---\\n$0\\nInput: $1\\nOutput: $2\\n$3", "options": "b" }
+  { "trigger": "algo", "replacement": "---\\n$0\\nInput: $1\\nOutput: $2\\n$3", "options": "bw" }
 ]
 `;
 
@@ -68,7 +68,7 @@ function relax(source: string): string {
       const end = source.indexOf("*/", i + 2);
       const stop = end < 0 ? source.length : end + 2;
       // Keep the line count, so JSON error positions still point at the right line.
-      code += source.slice(i, stop).replace(/[^\n]/g, "");
+      code += source.slice(i, stop).replace(/[^\n]/g, " ");
       i = stop;
     } else {
       code += c;
@@ -116,8 +116,9 @@ export function parseSnippets(source: string): { snippets: Snippet[]; error: str
   let data: unknown;
   try {
     data = source.trim() ? JSON.parse(relax(source)) : [];
-  } catch {
-    return { snippets: [], error: "Invalid JSON syntax. Check commas, quotes and brackets." };
+  } catch (error) {
+    const where = error instanceof Error ? /line \d+ column \d+/i.exec(error.message)?.[0] : null;
+    return { snippets: [], error: `Invalid JSON syntax${where ? " at " + where : ""}. Check commas, quotes and brackets.` };
   }
   try {
     if (!Array.isArray(data)) throw new Error("Expected a list of snippets inside [ ]");
@@ -129,8 +130,21 @@ export function parseSnippets(source: string): { snippets: Snippet[]; error: str
 
 // Is the end of `text` between an opening `$` and its closing one? `\$` does not count.
 function insideMath(text: string): boolean {
-  const dollars = (text.match(/\\.|\$/g) ?? []).filter((m) => m === "$");
-  return dollars.length % 2 === 1;
+  let quote = "";
+  let math = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (quote) {
+      if (c === quote) quote = "";
+    } else if (!math && (c === '"' || c === "`")) quote = c;
+    else if (c === "$") {
+      const size = text[i + 1] === "$" ? 2 : 1;
+      if (!math || math === size) math = math ? 0 : size;
+      i += size - 1;
+    }
+  }
+  return math > 0;
 }
 
 // First snippet whose trigger ends at the cursor. `before` and `after` are the line around the cursor.
@@ -153,7 +167,7 @@ export function matchSnippet(
       groups = m.slice(1).map((g) => g ?? "");
     } else if (before.endsWith(snippet.trigger)) {
       length = snippet.trigger.length;
-    } else if (!autoOnly && before.endsWith(snippet.trigger.trimEnd())) {
+    } else if (!autoOnly && !/^[\p{L}\p{M}\p{N}_]/u.test(after) && before.endsWith(snippet.trigger.trimEnd())) {
       // On Tab, the closing space of a trigger such as "for " may be left out.
       length = snippet.trigger.trimEnd().length;
     }
@@ -162,40 +176,73 @@ export function matchSnippet(
     const head = before.slice(0, before.length - length);
     if (snippet.where && (snippet.where === "math") !== insideMath(head)) continue;
     if (snippet.lineStart && head.trim()) continue;
-    if (snippet.word && (/\w$/.test(head) || /^\w/.test(after))) continue;
+    if (snippet.note && snippet.replacement.includes("\n") && after.trim()) continue;
+    if (snippet.word && (/[\p{L}\p{M}\p{N}_]$/u.test(head) || /^[\p{L}\p{M}\p{N}_]/u.test(after))) continue;
     if (!allowed(snippet)) continue;
     return { snippet, length, groups };
   }
   return null;
 }
 
-// \$ | ${1:default} | $1 | [[1]] | newline | tab
-const PLACEHOLDER = /\\\$|\$\{(\d+)(?::([^}]*))?\}|\$(\d+)|\[\[(\d+)\]\]|\n|\t/g;
+interface Placeholder {
+  index: number;
+  end: number;
+  stop?: number;
+  value?: string;
+  capture?: number;
+}
+
+// Allow balanced TeX groups inside a default, e.g. ${0:\frac{1}{n}}.
+function placeholders(replacement: string): Placeholder[] {
+  const pattern = /\\\$|\$\{(\d+)([:}])|\$(\d+)|\[\[(\d+)\]\]|\n|\t/g;
+  const result: Placeholder[] = [];
+  for (let match = pattern.exec(replacement); match; match = pattern.exec(replacement)) {
+    const part: Placeholder = { index: match.index, end: pattern.lastIndex };
+    const number = match[1] ?? match[3];
+    if (number !== undefined) part.stop = Number(number);
+    if (match[4] !== undefined) part.capture = Number(match[4]);
+    if (match[2] === ":") {
+      let depth = 1;
+      let i = part.end;
+      for (; i < replacement.length; i++) {
+        if (replacement[i] === "\\") i++;
+        else if (replacement[i] === "{") depth++;
+        else if (replacement[i] === "}" && --depth === 0) break;
+      }
+      if (depth) break; // Keep the unfinished placeholder literal.
+      part.value = replacement.slice(part.end, i);
+      part.end = pattern.lastIndex = i + 1;
+    }
+    result.push(part);
+  }
+  return result;
+}
 
 // `indent` is the current line's leading whitespace, `unit` one level of indentation.
 export function expand(replacement: string, groups: string[], indent: string, unit: string): Expansion {
   // A bare `$1` repeats the default of `${1:x}`, wherever that one sits.
   const defaults = new Map<number, string>();
-  for (const m of replacement.matchAll(PLACEHOLDER)) {
-    if (m[1] !== undefined && m[2] !== undefined && !defaults.has(+m[1])) defaults.set(+m[1], m[2]);
+  const parts = placeholders(replacement);
+  for (const { stop, value } of parts) {
+    if (stop !== undefined && value !== undefined && !defaults.has(stop)) defaults.set(stop, value);
   }
 
   const stops = new Map<number, Range[]>();
   let text = "";
   let last = 0;
-  for (const m of replacement.matchAll(PLACEHOLDER)) {
-    text += replacement.slice(last, m.index);
-    last = m.index + m[0].length;
-    const stop = m[1] ?? m[3];
-    if (m[0] === "\\$") text += "$";
-    else if (m[0] === "\n") text += "\n" + indent;
-    else if (m[0] === "\t") text += unit;
-    else if (m[4] !== undefined) text += groups[+m[4]] ?? "";
+  for (const part of parts) {
+    const { stop, capture, index, end } = part;
+    text += replacement.slice(last, index);
+    last = end;
+    if (replacement[index] === "\\") text += "$";
+    else if (replacement[index] === "\n") text += "\n" + indent;
+    else if (replacement[index] === "\t") text += unit;
+    else if (capture !== undefined) text += groups[capture] ?? "";
     else if (stop !== undefined) {
-      const value = m[2] ?? defaults.get(+stop) ?? "";
-      const ranges = stops.get(+stop) ?? [];
+      const value = part.value ?? defaults.get(stop) ?? "";
+      const ranges = stops.get(stop) ?? [];
       ranges.push({ from: text.length, to: text.length + value.length });
-      stops.set(+stop, ranges);
+      stops.set(stop, ranges);
       text += value;
     }
   }

@@ -70,7 +70,7 @@ export function compileKeywords(lists: KeywordLists): Keywords {
 
 const BUILT_IN = compileKeywords(DEFAULT_KEYWORDS);
 
-const FOR_LINE = /^\s*(parallel\s+)?(for|foreach|forall)\b/i;
+const FIRST_WORD = /^\s*(?:parallel\s+)?([\p{L}\p{M}\p{N}_-]+)/iu;
 
 const SYMBOLS: Record<string, string> = {
   "<-": "←",
@@ -95,34 +95,42 @@ export function fieldOf(line: string): Field | null {
   return m ? { label: m[1][0].toUpperCase() + m[1].slice(1), value: m[2].trim() } : null;
 }
 
-export function parse(source: string): Model {
-  const lines = source.replace(/\r\n?/g, "\n").split("\n");
-  while (lines.length && !lines[0].trim()) lines.shift();
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-
-  // A block may start with its header rows: the title line was left empty.
-  const untitled = lines.length > 0 && fieldOf(lines[0]) !== null;
-  const first = untitled ? 0 : 1;
-
-  // The two lines after the title are always header rows; labelled rows may follow them.
+/** Shared with smart Enter so the editor and the renderer agree on the first step. */
+export function readHeader(lines: string[]): { title: string; fields: Field[]; at: number } {
+  const start = lines.findIndex((line) => line.trim());
+  if (start < 0) return { title: "", fields: [], at: lines.length };
+  const untitled = fieldOf(lines[start]) !== null;
+  const first = untitled ? start : start + 1;
   const fields: Field[] = [];
   let at = first;
   for (; at < lines.length; at++) {
     const labelled = fieldOf(lines[at]);
-    if (at > first + 1 && !labelled) break;
-    const field = labelled ?? { label: at === first ? "Input" : "Output", value: lines[at].trim() };
+    const value = lines[at].trim();
+    // Only a titled block has two positional header slots.
+    if (!labelled && (at > first + 1 || (untitled && value && value !== "-"))) break;
+    const field = labelled ?? { label: at === first ? "Input" : "Output", value };
     if (field.value && field.value !== "-") fields.push(field);
   }
+  return { title: untitled ? "" : lines[start].trim(), fields, at };
+}
 
+export function parse(source: string): Model {
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  const { title, fields, at } = readHeader(lines);
   const rest = lines.slice(at).map((l) => expandTabs(l.trimEnd()));
   const indentOf = (l: string) => l.length - l.trimStart().length;
   const indents = rest.filter((l) => l.trim()).map(indentOf);
-  const base = indents.length ? Math.min(...indents) : 0;
+  const base = indents.length ? indents.reduce((a, b) => Math.min(a, b)) : 0;
   const offsets = indents.map((n) => n - base).filter((n) => n > 0);
-  const unit = offsets.length ? Math.min(...offsets) : TAB;
+  // One stray space should not turn every four-space indent into four guides.
+  const regular = offsets.filter((n) => n > 1);
+  const unit = regular.length && offsets.filter((n) => n === 1).length === 1 && !regular.includes(2)
+    ? regular.reduce((a, b) => Math.min(a, b))
+    : offsets.length ? offsets.reduce((a, b) => Math.min(a, b)) : TAB;
 
   return {
-    title: untitled ? "" : (lines[0] ?? "").trim(),
+    title,
     fields,
     steps: rest.map((l) =>
       l.trim()
@@ -189,7 +197,7 @@ export function declaredFunctions(steps: Step[]): Set<string> {
 // One pass, earliest match wins:
 // \$ | $math$ | //comment | `code` | "string" | symbol | Function( | function( | word | number
 const INLINE =
-  /\\\$|\$([^$\n]+)\$|\/\/(.*)$|`([^`\n]+)`|"[^"\n]*"|<=>|<->|<-|->|<=|>=|=>|!=|\.{3}|\b[A-Z][\w-]*(?=\()|\b[a-z_]\w*(?=\()|\b[A-Za-z]+\b|\b\d+(?:\.\d+)?\b/g;
+  /\\\$|([$]{1,2})((?:\\.|[^$\\\n])+)\1|(\/\/)|`([^`\n]+)`|"(?:\\.|[^"\\\n])*"|<=>|<->|<-|->|<=|>=|=>|!=|\.{3}|\d+(?:\.\d+)?(?![\p{L}\p{M}\p{N}_])|[\p{L}\p{M}\p{N}_]+(?:-[\p{L}_][\p{L}\p{M}\p{N}_]*)*/gu;
 
 // A name right after `function` / `procedure`.
 const DECLARED_NAME = /\s+([A-Za-z_][\w-]*)/y;
@@ -199,7 +207,11 @@ const ASSIGNED = /^\s*(<-|:=|=(?![=>]))/;
 
 export function tokenize(text: string, options: TokenizeOptions = {}): Token[] {
   const { plain = false, keywords = BUILT_IN, functions } = options;
-  const forLine = FOR_LINE.test(text);
+  const first = text.search(/\S/);
+  const firstWord = FIRST_WORD.exec(text)?.[1].toLowerCase() ?? "";
+  // A custom control word can be the user's translation of a loop opener.
+  const forLine = ["for", "foreach", "forall"].includes(firstWord) ||
+    (keywords.control.has(firstWord) && !BUILT_IN.control.has(firstWord));
   const out: Token[] = [];
   let last = 0;
   const push = (t: Token) => {
@@ -222,20 +234,22 @@ export function tokenize(text: string, options: TokenizeOptions = {}): Token[] {
     last = m.index + s.length;
 
     if (s === "\\$") push({ t: "text", v: "$" });
-    else if (m[1] !== undefined) push({ t: "math", v: m[1] });
-    else if (m[2] !== undefined) {
+    else if (m[1] !== undefined) push({ t: "math", v: m[2] });
+    else if (m[3] !== undefined && !plain) {
       const prev = out[out.length - 1];
       if (prev && prev.t === "text" && !(prev.v = prev.v.trimEnd())) out.pop();
-      push({ t: "comment", c: tokenize(m[2].trim(), { plain: true }) });
+      push({ t: "comment", c: tokenize(text.slice(last).trim(), { plain: true }) });
+      last = text.length;
+      break;
     }
-    else if (m[3] !== undefined) push({ t: "code", v: m[3] });
+    else if (m[4] !== undefined) push({ t: "code", v: m[4] });
     else if (s[0] === '"') push({ t: plain ? "text" : "str", v: s });
-    else if (SYMBOLS[s]) push({ t: "sym", v: SYMBOLS[s] });
+    else if (Object.prototype.hasOwnProperty.call(SYMBOLS, s)) push({ t: "sym", v: SYMBOLS[s] });
     else if (plain) push({ t: "text", v: s });
-    else if (/^\d/.test(s)) push({ t: "num", v: s });
+    else if (/^\d+(?:\.\d+)?$/.test(s)) push({ t: "num", v: s });
     else {
       const w = s.toLowerCase();
-      const kind = ASSIGNED.test(text.slice(last)) ? null : kindOf(w, !text.slice(0, m.index).trim());
+      const kind = ASSIGNED.test(text.slice(last)) ? null : kindOf(w, m.index === first);
       if (kind) {
         push({ t: "kw", v: s, k: kind });
         if (w === "function" || w === "procedure") {
@@ -249,7 +263,14 @@ export function tokenize(text: string, options: TokenizeOptions = {}): Token[] {
         }
       }
       else if ((/^[A-Z]/.test(s) || functions?.has(s)) && text[last] === "(") push({ t: "fn", v: s });
-      else push({ t: "text", v: s });
+      else {
+        // In n-Max(x), the minus is subtraction, not part of the function name.
+        const suffix = text[last] === "(" ? /-([A-Z][\w-]*)$/.exec(s) : null;
+        if (suffix) {
+          push({ t: "text", v: s.slice(0, -suffix[1].length) });
+          push({ t: "fn", v: suffix[1] });
+        } else push({ t: "text", v: s });
+      }
     }
   }
   if (last < text.length) push({ t: "text", v: text.slice(last) });
@@ -262,7 +283,10 @@ const STARTS_OPEN = /^(parallel\s+)?(for|foreach|forall|while|if|elif|elsif|else
 // Should pressing Enter after this line indent the next one?
 // `strict` wants the closing `do` / `then` / `:`; otherwise a bare `for i from 1 to n` opens a block too.
 export function opensBlock(line: string, strict = false): boolean {
-  const s = line.replace(/\/\/.*$/, "").trim().toLowerCase();
+  const s = line.replace(INLINE, (match, math, _tex, _comment, code) => {
+    if (math || code !== undefined || match.startsWith('"')) return "value";
+    return match;
+  }).split("//", 1)[0].trim().toLowerCase();
   if (ENDS_OPEN.test(s) || /^(function|procedure)\b/.test(s)) return true;
   return !strict && STARTS_OPEN.test(s) && !/\b(do|then)\b/.test(s);
 }

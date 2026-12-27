@@ -4,7 +4,7 @@ name: Release
 on:
   push:
     tags:
-      - "*"
+      - "[0-9]+.[0-9]+.[0-9]+"
 
 jobs:
   release:
@@ -32,18 +32,21 @@ jobs:
             const errors = [];
             if (tag !== manifest) errors.push(`tag ${tag} != manifest.json version ${manifest}`);
             if (tag !== pkg) errors.push(`tag ${tag} != package.json version ${pkg}`);
-            if (!versions[tag]) errors.push(`versions.json has no entry for ${tag}`);
+            if (versions[tag] !== read("manifest.json").minAppVersion) errors.push(`versions.json has the wrong minimum version for ${tag}`);
             if (errors.length) { errors.forEach((e) => console.error("::error::" + e)); process.exit(1); }
           '
 
       - name: Install, lint, test, build
         run: |
           npm ci
-          npm run lint
+          npm run lint -- --max-warnings 0
+          npm run lint:review
           npm test
           npm run build
+          npm run check:mobile
 
       - name: Attest build provenance
+        if: ${{ !github.event.repository.private }}
         uses: actions/attest@v4
         with:
           subject-path: |

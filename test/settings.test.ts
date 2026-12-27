@@ -41,3 +41,18 @@ test("render options carry the compiled keyword lists", () => {
   assert.deepEqual([...options.keywords.statement], ["print", "spawn"]);
   assert.ok(options.keywords.control.has("while"));
 });
+
+test("malformed settings fall back field by field and drop obsolete keys", () => {
+  for (const data of ["broken", [false], 1, { keywords: [] }]) assert.deepEqual(loadSettings(data), DEFAULT_SETTINGS);
+  const settings = loadSettings({
+    align: "top", fontSize: 500, font: 2, colors: false, lineNumbers: "yes", snippets: null,
+    commentMarker: 123, commentAlign: "left", keywords: { operator: "", loop: 1, control: null, old: "extra" },
+    obsolete: true,
+  });
+  assert.deepEqual(settings, {
+    ...DEFAULT_SETTINGS, colors: false, fontSize: 150, keywords: { ...DEFAULT_KEYWORDS, operator: "" },
+  });
+  assert.doesNotThrow(() => renderOptions(settings));
+  assert.equal(loadSettings({ fontSize: 0 }).fontSize, 70);
+  assert.equal(loadSettings({ fontSize: NaN }).fontSize, 100);
+});

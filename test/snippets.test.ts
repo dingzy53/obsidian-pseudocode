@@ -63,6 +63,12 @@ test("the README example loads", () => {
     const { snippets, error } = parseSnippets(block);
     assert.equal(error, null);
     assert.ok(snippets.length > 10);
+    const defaults = parseSnippets(DEFAULT_SNIPPETS).snippets;
+    for (const { trigger, replacement } of defaults) {
+      const example = snippets.find((s) => s.trigger === trigger);
+      assert.ok(example);
+      assert.deepEqual(expand(example.replacement, [], "", "    "), expand(replacement, [], "", "    "));
+    }
   }
 });
 
@@ -187,4 +193,27 @@ test("expand: new lines keep the indent, tabs add a level", () => {
 test("expand: math stays literal, \\$ escapes a dollar", () => {
   assert.equal(expand("$n$ and $x_1$ cost \\$5 [[0]]", ["g"], "", "").text, "$n$ and $x_1$ cost $5 g");
   assert.deepEqual(expand("$n$", [], "", "").stops, []);
+});
+
+test("built-in triggers respect word boundaries and math context", () => {
+  const { snippets } = parseSnippets(DEFAULT_SNIPPETS);
+  assert.equal(matchSnippet(snippets, "algo", "rithm", false), null);
+  assert.equal(matchSnippet(snippets, "for", "each", false), null);
+  assert.equal(matchSnippet(snippets, "sumk", "", true), null);
+  assert.equal(matchSnippet(snippets, "数mk", "", true), null);
+  assert.ok(matchSnippet(snippets, 'print "$5" + mk', "", true));
+  assert.ok(matchSnippet(snippets, "`$x` + mk", "", true));
+  assert.equal(matchSnippet(snippets, "$$x + mk", "", true), null);
+});
+
+test("defaults contain nested LaTeX groups and escaped braces", () => {
+  const value = "\\frac{1}{n} + \\{x\\}";
+  const result = expand("${0:" + value + "} = $0", [], "", "  ");
+  assert.equal(result.text, value + " = " + value);
+  assert.equal(result.stops[0][0].to, value.length);
+  assert.equal(expand("${0:{unfinished}", [], "", "").text, "${0:{unfinished}");
+});
+
+test("JSON comments do not splice tokens together", () => {
+  assert.match(parseSnippets("[1/* comment */2]").error ?? "", /Invalid JSON syntax/);
 });

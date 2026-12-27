@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { indentUnit } from "@codemirror/language";
 import { algoEditor, expandAtCursor, expandOnInput, smartEnter, snippetShiftTab, snippetTab } from "../src/editor.ts";
 import { parseSnippets, DEFAULT_SNIPPETS } from "../src/snippets.ts";
@@ -420,4 +420,42 @@ test("rows after a separator are header rows again, even deep in the block", () 
   assert.match(press(doc), /^H:.*SiftUp\(i\):\n\|\nInput/s);
   const indented = "```algo\nT\nI\nO\nx <- 1\n    ---\nA(i) do|\nI\nO\n```";
   assert.match(press(indented), /A\(i\) do\n\|\nI/);
+});
+
+test("Enter respects labelled untitled headers, lists, and quoted algorithms", () => {
+  assert.match(press("```algo\nInput: A\nOutput: B\nwhile x do|\n```"), /do\n {4}\|/);
+  assert.match(press("- ```ALGO\n  Input: A\n  while x do|\n  ```"), /do\n {6}\|/);
+  assert.match(press("> ~~~algo\n> Input: A\n> while x do|\n> ~~~"), /do\n> {5}\|/);
+  assert.ok(press("```algo-draft\nInput: A\nwhile x do|\n```").startsWith("D:"));
+  const e = editor("> ~~~algo\n> Input: A\n> |\n> ~~~");
+  e.type("for ");
+  assert.match(e.show(), /> for \[i\] from 1 to n:\n> {5}\n/);
+});
+
+test("Enter does not discard other cursors or modify a read-only editor", () => {
+  const e = editor(block("first\nnext|"));
+  const pos = e.view.state.selection.main.head;
+  e.view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(pos - 6), EditorSelection.cursor(pos)]) });
+  assert.equal(smartEnter(e.view), false);
+  const readOnly = { state: EditorState.create({ doc: block("for"), extensions: [EditorState.readOnly.of(true)] }) };
+  assert.equal(smartEnter(readOnly as typeof e.view), false);
+  assert.equal(snippetTab(readOnly as typeof e.view, DEFAULTS), false);
+  assert.equal(expandOnInput(readOnly as typeof e.view, 0, 0, "mk", DEFAULTS), false);
+});
+
+test("nested math accepts an existing loop body on Enter", () => {
+  const e = editor(block("|"));
+  e.type("for mki");
+  assert.ok(smartEnter(e.view));
+  assert.equal(steps(e.show()), "for $i$ from 1 to n:\n    |");
+});
+
+test("typing in one stop leaves its adjacent stop intact", () => {
+  for (const replacement of ["${0:a}${1:b}", "$0$1"]) {
+    const list = snippets(JSON.stringify([{ trigger: "zz", replacement, options: "A" }]));
+    const e = editor(block("|"));
+    e.type("zzXY", list);
+    assert.ok(snippetTab(e.view, list));
+    assert.equal(steps(e.show()), replacement.includes("b") ? "XY[b]" : "XY|");
+  }
 });
